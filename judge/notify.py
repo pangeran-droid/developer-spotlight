@@ -128,13 +128,14 @@ def changes(prev, cur, scores, ping_ok, mentioned):
     for i, l in enumerate(cur, 1):
         if l not in prev:
             if l in ping_ok and l not in mentioned:
-                lines.append(f"\U0001f389 @{l} enters the top 10 at **#{i}** with **{scores[l]}**. Welcome!")
+                # "rank 6", never "#6": in an issue GitHub turns #6 into a link to issue or pull request 6, title included
+                lines.append(f"\U0001f389 @{l} enters the top 10 at **rank {i}** with **{scores[l]}**. Welcome!")
                 pinged.append(l)
             else:
-                lines.append(f"\U0001f195 {link(l)} enters at **#{i}** with **{scores[l]}**")
+                lines.append(f"\U0001f195 {link(l)} enters at **rank {i}** with **{scores[l]}**")
         elif prev.index(l) + 1 != i:
             was = prev.index(l) + 1
-            lines.append(f"{'\U0001f4c8' if i < was else '\U0001f4c9'} {link(l)} #{was} \u2192 **#{i}**")
+            lines.append(f"{'\U0001f4c8' if i < was else '\U0001f4c9'} {link(l)} rank {was} \u2192 **rank {i}**")
     for l in prev:
         if l not in cur:
             lines.append(f"\U0001f44b {link(l)} slipped out of the top 10")
