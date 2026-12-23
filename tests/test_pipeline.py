@@ -458,6 +458,13 @@ class BeautyScore(unittest.TestCase):
         self.assertGreater(design_signals(self.STOCK)["stock_animations"], 0)
         self.assertLessEqual(design_score(design_signals(self.STOCK)), TEMPLATE_CAP)
 
+    def test_everyone_is_listed_newest_member_first(self):
+        index = {"zed": {"j": "2026-12-20T10:00:00Z", "d": "2026-12-23"},
+                 "amy": {"j": "2026-12-22T09:00:00-08:00", "d": "2026-12-22"},   # 17:00 UTC: the newest
+                 "bob": {"j": "2026-12-22T16:00:00Z", "d": "2026-12-23"},
+                 "cat": {"j": "2026-12-22T16:00:00Z"}, "old": {}}
+        self.assertEqual(render.members_recent_first(index), ["amy", "bob", "cat", "zed", "old"])
+
 
 if __name__ == "__main__":
     unittest.main()

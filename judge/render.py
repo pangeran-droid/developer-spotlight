@@ -189,8 +189,18 @@ def shot_url(shots, login):
     return f"https://raw.githubusercontent.com/{REPO}/data/shots/{login[:2]}/{login}.jpg?v={sha[:7]}" if sha else None
 
 
+def joined_at(index, login):
+    """When a member joined, as a real instant: join times carry different UTC offsets (git commit dates)."""
+    try:
+        t = datetime.fromisoformat((index[login].get("j") or "").replace("Z", "+00:00"))
+        return t.astimezone(timezone.utc) if t.tzinfo else t.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return datetime.min.replace(tzinfo=timezone.utc)
+
+
 def members_recent_first(index):
-    return sorted(index, key=lambda l: (index[l].get("d") or "", l), reverse=True)
+    """Everyone, newest member first. Members who joined at the same moment are in alphabetical order."""
+    return sorted(index, key=lambda l: (-joined_at(index, l).timestamp(), l))
 
 
 def latest_day(days, today):
@@ -213,14 +223,8 @@ def recent_joins(index, count, exclude=()):
     """The newest members, newest first, invited or self-joined alike. Each account counts once, by when
     its file first landed (a version bump never moves it). Anyone already shown among the top cards is
     skipped so no developer appears twice on the page."""
-    def when(login):  # join times carry different UTC offsets (git commit dates), so compare real instants
-        try:
-            t = datetime.fromisoformat((index[login].get("j") or "").replace("Z", "+00:00"))
-            return t.astimezone(timezone.utc) if t.tzinfo else t.replace(tzinfo=timezone.utc)
-        except ValueError:
-            return datetime.min.replace(tzinfo=timezone.utc)
     ok = [l for l in index if l not in exclude]
-    return sorted(ok, key=lambda l: (when(l), l), reverse=True)[:count]
+    return sorted(ok, key=lambda l: (joined_at(index, l), l), reverse=True)[:count]
 
 
 def cards_table(items, cols):
