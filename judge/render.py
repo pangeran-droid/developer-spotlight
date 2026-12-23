@@ -766,13 +766,19 @@ footer{color:var(--dim);font-size:13px;text-align:center;padding:40px 24px;borde
 """
 
 
+# The site icon: a spotlight beam on the dark of the "Get judged" button. One SVG, sharp at every size.
+FAVICON = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#16130f"/>'
+           '<path d="M32 13 53 50H11Z" fill="#f5b942" opacity=".38"/><ellipse cx="32" cy="50" rx="21" ry="6.5" fill="#f5b942"/>'
+           '<circle cx="32" cy="13" r="6.5" fill="#fff"/></svg>')
+
+
 def page(title, body, base, script=""):
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         f'<title>{esc(title)}</title><meta name="description" content="{esc(DESCRIPTION)}">'
         f'<meta name="keywords" content="GitHub profile README, profile README examples, GitHub profile badge, awesome profile README, developer leaderboard, AI judge">'
-        f'<meta name="theme-color" content="#f2f1ed">'
+        f'<meta name="theme-color" content="#f2f1ed"><link rel="icon" type="image/svg+xml" href="{SITE}/favicon.svg">'
         f'<meta property="og:type" content="website"><meta property="og:site_name" content="Developer Spotlight">'
         f'<meta property="og:title" content="{esc(title)}"><meta property="og:description" content="{esc(DESCRIPTION)}">'
         f'<meta property="og:image" content="{SITE}/og.png"><meta name="twitter:card" content="summary_large_image">'
@@ -1094,6 +1100,7 @@ def site(data, out, today):
     og = Path(__file__).resolve().parent.parent / "assets" / "social-preview.png"
     if og.exists():
         shutil.copyfile(og, out / "og.png")
+    (out / "favicon.svg").write_text(FAVICON, encoding="utf-8")
     (out / "robots.txt").write_text(f"User-agent: *\nAllow: /\nSitemap: {SITE}/sitemap.xml\n", encoding="utf-8")
     urls = [f"{SITE}/", f"{SITE}/beauty/", f"{SITE}/days/"] + [f"{SITE}/days/{d}.html" for d in sorted(days)]
     (out / "sitemap.xml").write_text(

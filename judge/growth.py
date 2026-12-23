@@ -126,6 +126,7 @@ def share_page(login, rec, has_png):
     img = f"{SITE}/share/{login[:2]}/{login}.png" if has_png else f"{SITE}/og.png"
     target = f"{SITE}/u/?u={login}"
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{esc(title)}</title>'
+            f'<link rel="icon" type="image/svg+xml" href="{SITE}/favicon.svg">'
             f'<meta name="description" content="{esc(desc)}"><link rel="canonical" href="{esc(target)}">'
             f'<meta property="og:type" content="website"><meta property="og:site_name" content="Developer Spotlight">'
             f'<meta property="og:title" content="{esc(title)}"><meta property="og:description" content="{esc(desc)}">'

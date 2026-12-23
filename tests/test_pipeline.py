@@ -485,6 +485,10 @@ class BeautyScore(unittest.TestCase):
         self.assertIn('"list": ["c", "Old", "a", "x<\\/script>"]', script)
         self.assertEqual(script.count("</script>"), 1)
 
+    def test_every_page_links_the_favicon(self):
+        self.assertIn('<link rel="icon" type="image/svg+xml" href=', render.page("T", "", "../"))
+        self.assertTrue(render.FAVICON.startswith("<svg xmlns="))
+
 
 if __name__ == "__main__":
     unittest.main()
