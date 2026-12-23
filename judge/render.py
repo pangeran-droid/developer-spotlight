@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import growth, live
 from . import ACTIVE_DAYS, MAX_README_DEVS, REPO, REPO_URL, SITE
-from .pipeline import apply_readme_rule, read_day, read_json
+from .pipeline import BEAUTY, admin_beauty, apply_readme_rule, read_day, read_json
 
 DESCRIPTION = ("Free, open-source gallery and daily leaderboard of GitHub profile READMEs. An AI judges every profile on new "
                "categories each day, with README screenshots, badges and examples. Add yours with one pull request.")
@@ -26,6 +26,7 @@ MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
 SOURCES = {"image": "🖼 profile image", "details": "👤 profile details", "readme": "📄 README"}
 TOP = 99
 SHOWN = 9  # cards above the fold: three full rows of three
+BEAUTY_SHOWN = 24  # README screenshots on the beauty page
 DIRECTORY_SIZE = 180
 
 
@@ -78,6 +79,64 @@ def ranks_for(days):
 
 def top_n(records, n=10):
     return sorted(eligible(records), key=lambda r: (-r["overall"], r["login"]))[:n]
+
+
+def top_beauty(records, n=BEAUTY_SHOWN):
+    """[(record, beauty score entry)] of one day, most beautiful README first. Only profiles that have a README."""
+    out = []
+    for r in eligible(records):
+        if r.get("readme_sha"):
+            out += [(r, sc) for sc in r["scores"] if sc["f"] == BEAUTY["name"]][:1]
+    return sorted(out, key=lambda x: (-x[1]["s"], -x[0]["overall"], x[0]["login"]))[:n]
+
+
+def beauty_order(recs, index, admin=None, last=None, n=BEAUTY_SHOWN):
+    """[(login, verdict record)] for the beauty page, best first. The day's beauty scores give the order.
+    The maintainers can step in through beauty.json (`admin`, see pipeline.admin_beauty): a number is that
+    README's score and sorts with the rest, "#3" puts it in third place. Either also adds a member who was not
+    judged today, using their latest verdict (`last` is {login: (record, date)})."""
+    admin, last = admin or {}, last or {}
+    known = {l.lower(): l for l in index}
+    rows = [(sc["s"], 1, r["login"], r) for r, sc in top_beauty(recs, None) if r["login"].lower() not in admin]
+    today = {r["login"]: r for r in recs}
+    placed = []
+    for key, value in admin.items():
+        login = known.get(key)
+        if not login:
+            continue
+        rec = today.get(login) or (last.get(login) or ({"login": login},))[0]
+        if isinstance(value, int):
+            rows.append((value, 0, login, rec))   # on a tie the maintainers' choice goes first
+        else:
+            placed.append((int(value[1:]), login, rec))
+    out = [(login, rec) for _s, _k, login, rec in sorted(rows, key=lambda x: (-x[0], x[1], x[2]))]
+    for place, login, rec in sorted(placed, key=lambda x: x[0]):
+        out.insert(min(place - 1, len(out)), (login, rec))
+    return out[:n]
+
+
+def beauty_body(date, chosen, shots):
+    """The README Beauty page: big screenshots in the order of beauty_order(). No scores are shown."""
+    head = (f'<h1 style="font-size:40px;margin:40px 0 4px">{esc(BEAUTY["emoji"])} Most beautiful READMEs</h1>'
+            '<p class="sub">The best-looking profile READMEs' + (f' of {esc(date)}' if date else '') + ', best first. '
+            'Original artwork, a custom banner, a clear colour theme and animation are what catch the eye. '
+            'Click a screenshot to open the profile.</p>')
+    cards = []
+    for login, r in chosen:
+        l = esc(login)
+        shot = shot_full_url(shots, login)
+        pic = (f'<img src="{esc(shot)}" alt="README of {l}" loading="lazy">' if shot
+               else '<div class="noshot">Screenshot on its way</div>')
+        title = f'{esc(r.get("emoji", ""))} {esc(r.get("title", ""))}'.strip()
+        cards.append(
+            f'<a class="bcard" href="../u/?u={l}"><div class="frame"><u></u><u></u><u></u><em>github.com/{l}</em></div>'
+            f'<div class="bpic">{pic}</div><div class="pbody"><div class="who">'
+            f'<img src="{avatar(l, 80)}" width="40" height="40" alt="" loading="lazy">'
+            f'<div><b>@{l}</b><small>{title}</small></div></div>'
+            + (f'<p>{esc(r["verdict"])}</p>' if r.get("verdict") else "") + '</div></a>')
+    if not cards:
+        return head + '<p class="sub">Nothing to show yet.</p>'
+    return head + '<div class="bcards">' + "".join(cards) + "</div>"
 
 
 def winners(records, fac):
@@ -233,7 +292,7 @@ def build_readme(data, today):
 
 A free, open-source **GitHub profile README** gallery, leaderboard and badge generator, with new categories invented by the AI every day.
 
-[**➕ Join in 60 seconds**]({join}) · [**Today's verdicts**]({SITE}/) · [**Every past day**]({SITE}/days/) · [**Hall of Fame**]({SITE}/hall/)
+[**➕ Join in 60 seconds**]({join}) · [**Today's verdicts**]({SITE}/) · [**Most beautiful READMEs**]({SITE}/beauty/) · [**Every past day**]({SITE}/days/) · [**Hall of Fame**]({SITE}/hall/)
 
 `{len(index)}` developers · `{verdicts}` verdicts · `{len(days)}` days · 🏅 Founding Developers `{min(len(index), growth.FOUNDING_CAP)} / {growth.FOUNDING_CAP}` {growth.founding_bar(len(index), 10)}
 
@@ -548,7 +607,8 @@ a.card:hover{background:var(--panel2);text-decoration:none}
 .bars span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bars em{height:4px;border-radius:2px;background:#e2dfd5;overflow:hidden;display:block}
 .bars em i{display:block;height:100%;background:var(--g)}.bars b{color:var(--text);text-align:right;font-weight:550}
 .bars small{grid-column:1/-1;color:var(--dim);margin:-2px 0 4px}
-.wins{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px;margin-top:10px}
+.wins{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:10px}.win .wbadge{max-width:100%;height:auto}
+@media(max-width:1000px){.wins{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:560px){.wins{grid-template-columns:1fr}}
 .win{box-shadow:var(--sh);background:var(--panel);border:1px solid var(--line);border-radius:0;padding:13px 14px}.win h3{margin:0 0 8px;font-size:14px;font-weight:600}.win .who{display:flex;gap:10px;align-items:center;margin-bottom:6px;color:var(--text)}.win .who img{border-radius:50%}.win p{margin:0;color:var(--dim);font-size:13px}.wbadge{display:block;max-width:100%;height:auto;margin-top:10px}
 .search{width:100%;max-width:420px;background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:0;padding:10px 14px;font-size:14.5px;margin:0 0 14px;outline:none}.search:focus{border-color:var(--a)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
@@ -570,6 +630,13 @@ a.card:hover{background:var(--panel2);text-decoration:none}
 .pbody{padding:12px 14px 14px}.who{display:flex;gap:10px;align-items:center}.who img{border-radius:50%}.who div{flex:1;min-width:0}.who b{display:block;line-height:1.3;font-weight:600;font-size:14px}.who small{color:var(--dim);font-size:12.5px}
 .who .sc{font-weight:600;font-variant-numeric:tabular-nums}
 .pbody p{margin:8px 0 0;color:#3d3a33;font-size:13px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.bcards{display:grid;grid-template-columns:repeat(2,1fr);gap:18px;margin-top:18px}
+@media(max-width:820px){.bcards{grid-template-columns:1fr}}
+.bcard{box-shadow:var(--sh);transition:transform .15s,border-color .15s;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);overflow:hidden;color:var(--text)}
+.bcard:hover{border-color:#a8451b;transform:translateY(-2px);text-decoration:none}
+.bpic{height:620px;overflow:hidden;background:#0d1117;border-bottom:1px solid var(--line)}.bpic img{width:100%;display:block}
+.bcard .who .sc{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}.bcard p{color:#3d3a33;font-size:14px;margin:10px 0 0}
+@media(max-width:600px){.bpic{height:420px}}
 .pcard.cta{justify-content:center;align-items:center;text-align:center;padding:24px;border-style:dashed;border-color:#a8451b;background:var(--panel)}
 .pcard.cta .plus{width:44px;height:44px;border-radius:50%;border:1px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:300;margin-bottom:10px;color:var(--a)}
 .pcard.cta b{font-size:14.5px;font-weight:600}.pcard.cta p{color:var(--dim);font-size:13px;margin:6px 0 0}
@@ -616,7 +683,7 @@ def page(title, body, base, script=""):
         f'<meta name="twitter:title" content="{esc(title)}"><meta name="twitter:image" content="{SITE}/og.png">'
         f'<style>{CSS}</style></head><body>'
         f'<nav><a class="brand" href="{base}./">Developer Spotlight</a>'
-        f'<a class="l" href="{base}./">Today</a><a class="l" href="{base}days/">Every day</a><a class="l" href="{base}hall/">Hall of Fame</a>'
+        f'<a class="l" href="{base}./">Today</a><a class="l" href="{base}days/">Every day</a><a class="l" href="{base}beauty/">Beauty</a><a class="l" href="{base}hall/">Hall of Fame</a>'
         f'<a class="l" href="{REPO_URL}">GitHub</a><a class="cta" href="{REPO_URL}/new/main/profiles?filename=YOUR-USERNAME.json&value=%7B%22v%22%3A%201%7D">Get judged</a></nav>'
         f'<main>{body}</main>'
         '<footer>Verdicts are AI-written entertainment about a README, not statements of fact about a person.<br>'
@@ -906,7 +973,7 @@ def site(data, out, today):
     # Growth: live stats, share pages and images, join page, Hall of Fame.
     all_wins = winners(recs, fac)
     (out / "api" / "stats.json").write_text(json.dumps(growth.stats(index, recs, fac, all_wins, latest), ensure_ascii=False), encoding="utf-8")
-    for sub in ("s", "share", "join", "hall", "founding"):
+    for sub in ("s", "share", "join", "hall", "founding", "beauty"):
         (out / sub).mkdir(parents=True, exist_ok=True)
     for login, (rec, _d) in last_v.items():
         if login in index and not rec.get("declined"):
@@ -922,11 +989,12 @@ def site(data, out, today):
     (out / "join" / "index.html").write_text(page("Get judged · Developer Spotlight", growth.join_body(sample), "../",
                                                   growth.JOIN_JS.replace("__JOIN__", growth.JOIN_BASE)), encoding="utf-8")
     (out / "hall" / "index.html").write_text(page("Hall of Fame · Developer Spotlight", growth.hall_body(days, factors, ranks, winners, esc), "../"), encoding="utf-8")
+    (out / "beauty" / "index.html").write_text(page("Most beautiful READMEs · Developer Spotlight", beauty_body(latest, beauty_order(recs, index, admin_beauty(), last_v), shots), "../"), encoding="utf-8")
     og = Path(__file__).resolve().parent.parent / "assets" / "social-preview.png"
     if og.exists():
         shutil.copyfile(og, out / "og.png")
     (out / "robots.txt").write_text(f"User-agent: *\nAllow: /\nSitemap: {SITE}/sitemap.xml\n", encoding="utf-8")
-    urls = [f"{SITE}/", f"{SITE}/days/"] + [f"{SITE}/days/{d}.html" for d in sorted(days)]
+    urls = [f"{SITE}/", f"{SITE}/beauty/", f"{SITE}/days/"] + [f"{SITE}/days/{d}.html" for d in sorted(days)]
     (out / "sitemap.xml").write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
         + "".join(f"<url><loc>{u}</loc></url>\n" for u in urls) + "</urlset>\n", encoding="utf-8")

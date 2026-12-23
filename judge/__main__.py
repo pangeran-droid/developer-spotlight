@@ -35,7 +35,8 @@ def main():
         else:
             ai, fetch = None, None
             print("GEMINI_API_KEY or GITHUB_TOKEN is not set: nothing will be judged, pages are still built.")
-        pipeline.run(args.data, ROOT, ROOT / "profiles", ai, fetch, token=token, now=now, mock=args.mock)
+        pipeline.run(args.data, ROOT, ROOT / "profiles", ai, fetch, token=token, now=now, mock=args.mock,
+                     shots_for=None if args.mock or ai is None else shots.ForJudge(args.data))
         usage = getattr(ai, "usage", None)
         if usage and usage["calls"]:
             path = Path(args.data) / "usage" / f"{date}.json"
@@ -63,6 +64,8 @@ def main():
         ranked = [r["login"] for r in render.top_n(days.get(date, []), render.TOP)]
         targets = {}  # in priority order: newest joins and the top cards get a tall shot, the rest a thumbnail
         for l in render.recent_joins(index, 5, exclude=set(ranked[:render.SHOWN])) + ranked[:render.SHOWN]:
+            targets.setdefault(l, True)
+        for l, _rec in render.beauty_order(days.get(date, []), index, pipeline.admin_beauty(), last):  # tall shots
             targets.setdefault(l, True)
         for l in ranked[render.SHOWN:]:
             targets.setdefault(l, False)

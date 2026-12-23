@@ -217,6 +217,18 @@ jobs:
           git push origin data
           echo "changed=true" >> "$GITHUB_OUTPUT"
 
+      # The site only changes when results do.
+      - if: steps.results.outputs.changed == 'true' || github.event.inputs.deploy == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - if: steps.results.outputs.changed == 'true' || github.event.inputs.deploy == 'true'
+        id: deploy
+        uses: actions/deploy-pages@v4
+
+      # After the deploy, never before: the README links to avatars and badges on the site. If it goes out
+      # first, GitHub fetches a new member's avatar before it exists and shows a broken image.
       - name: Save README
         run: |
           git add README.md
@@ -228,16 +240,6 @@ jobs:
             sleep 5
           done
           exit 1
-
-      # The site only changes when results do.
-      - if: steps.results.outputs.changed == 'true' || github.event.inputs.deploy == 'true'
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: _site
-
-      - if: steps.results.outputs.changed == 'true' || github.event.inputs.deploy == 'true'
-        id: deploy
-        uses: actions/deploy-pages@v4
 
       # Keep the loop going: start the next run unless one is already waiting.
       - name: Run again in a few minutes

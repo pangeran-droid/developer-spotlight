@@ -1,0 +1,10 @@
+{
+  "about": [
+    "Maintainers only. The /beauty/ page is ordered by each README's beauty score.",
+    "To step in, add a GitHub username under scores.",
+    "A number 0-100 becomes that README's beauty score: it sorts with the rest and replaces the judged score from the next round on.",
+    "A place such as \"#3\" puts that README in third place on the page and leaves its score alone.",
+    "Example: {\"octocat\": 96, \"hubot\": \"#3\"}"
+  ],
+  "scores": {}
+}

@@ -20,7 +20,7 @@ SITE = (os.environ.get("SITE_URL") or f"https://{OWNER.lower()}.github.io/{NAME}
 REPO_URL = f"https://github.com/{REPO}"
 
 MODEL = os.environ.get("GEMINI_MODEL") or "gemini-2.5-flash-lite"
-PROMPT_VERSION = "3"
+PROMPT_VERSION = "5"
 
 FACTORS_PER_DAY = 4
 ACTIVE_DAYS = _int("ACTIVE_DAYS", 7)          # a submission stays in the daily round this long

@@ -161,7 +161,7 @@ def valid_factors(raw):
 
 
 BEAUTY = {"name": "README Beauty", "emoji": "🎨", "source": "readme",
-          "question": "How colourful, well designed and polished does the README look: banner, colour theme, layout, visuals?"}
+          "question": "How eye-catching and original does the README look: its own artwork, banner, colour theme, layout? Stock widgets alone are not beauty."}
 
 
 BEAUTY_WEIGHT = 2   # the beauty category counts double in the overall score
@@ -172,9 +172,11 @@ def overall_of(scores):
     return round(sum(sc["s"] * k for sc, k in zip(scores, w)) / sum(w), 1)
 
 
-def apply_beauty(rec, readme):
-    """README Beauty is half the model's opinion, half a count of what the README really contains
-    (pictures, banner, animation, layout, colour); it can never go far above the count."""
+def apply_beauty(rec, readme, seen=False):
+    """README Beauty follows what the README really contains. When the model was shown a screenshot (`seen`)
+    its opinion is the larger part. Without one it reads only the text and a list of counts, so its opinion is
+    the smaller part and can lift the score only a little above the count. Either way a README built only from
+    stock widgets stays in the middle, whatever the model says."""
     from .ai import design_score, design_signals
     if not rec.get("scores") or not readme:
         return rec
@@ -182,9 +184,35 @@ def apply_beauty(rec, readme):
     scores = []
     for sc in rec["scores"]:
         if sc.get("f") == BEAUTY["name"]:
-            sc = dict(sc, s=min(round((sc["s"] + ds) / 2), ds + 15))
+            share, lift = (0.6, 25) if seen else (0.3, 8)
+            sc = dict(sc, s=min(round(sc["s"] * share + ds * (1 - share)), ds + lift))
         scores.append(sc)
     return {**rec, "scores": scores, "overall": overall_of(scores)}
+
+
+def admin_beauty(path=None):
+    """What the maintainers set in beauty.json (repository root): {login in lower case: value}, in file order.
+    A number 0-100 is that README's beauty score. "#3" is a place on the beauty page, without a score."""
+    from . import ROOT
+    raw = read_json(Path(path) if path else ROOT / "beauty.json", {})
+    raw = raw.get("scores") if isinstance(raw, dict) else None
+    out = {}
+    for name, value in (raw or {}).items() if isinstance(raw, dict) else []:
+        login = str(name).strip().lstrip("@").lower()
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            out[login] = max(0, min(100, int(round(value))))
+        elif isinstance(value, str) and re.fullmatch(r"#\d{1,3}", value.strip()):
+            out[login] = "#" + str(max(1, int(value.strip()[1:])))
+    return out
+
+
+def apply_admin_beauty(rec, admin):
+    """A beauty score the maintainers set replaces the judged one, so it also counts in the overall score."""
+    fixed = admin.get(str(rec.get("login", "")).lower())
+    if not isinstance(fixed, int) or not rec.get("scores") or not rec.get("readme_sha"):
+        return rec
+    scores = [dict(sc, s=fixed) if sc.get("f") == BEAUTY["name"] else sc for sc in rec["scores"]]
+    return {**rec, "scores": scores, "overall": overall_of(scores), "beauty_by_admin": True}
 
 
 def with_beauty(factors):
@@ -319,8 +347,10 @@ def judge_one(ai, factors, profile, mock):
             try:
                 raw, model = ai.judge(factors, profile)
                 rec = cap_blank({**base, **valid_verdict(raw, factors), "model": model}, factors, blank_fields(profile))
-                rec = apply_beauty(rec, profile.get("readme"))
-                return apply_readme_rule(rec)
+                rec = apply_beauty(rec, profile.get("readme"), seen=bool(profile.get("readme_shot")))
+                if profile.get("readme_shot"):
+                    rec["readme_seen"] = True   # the model looked at a screenshot of the README
+                return apply_readme_rule(apply_admin_beauty(rec, admin_beauty()))
             except NotEnglish:
                 if attempt:
                     raise
@@ -334,7 +364,7 @@ def judge_one(ai, factors, profile, mock):
         return None
 
 
-def judge(data, ai, fetch, token, factors, index, active, date, now, mock=False):
+def judge(data, ai, fetch, token, factors, index, active, date, now, mock=False, shots_for=None):
     data = Path(data)
     done = read_day(data, date)
     # A member who left and came back today still has a verdict on file: rebuild their profile data from it.
@@ -354,6 +384,12 @@ def judge(data, ai, fetch, token, factors, index, active, date, now, mock=False)
         for login in chunk:
             if login not in profiles:  # account renamed or deleted
                 active.pop(login, None)
+        if shots_for:  # a picture of each README for the judge; failing here must not stop the judging
+            try:
+                for login, jpeg in shots_for(profiles).items():
+                    profiles[login] = dict(profiles[login], readme_shot=("image/jpeg", jpeg))
+            except Exception as e:
+                print(f"README screenshots for the judge failed: {str(e)[:120]}")
         with ThreadPoolExecutor(max_workers=8) as pool:
             results = list(pool.map(lambda p: judge_one(ai, factors, p, mock), profiles.values()))
         records = []
@@ -393,13 +429,13 @@ def record_user(data, index, active, rec):
     write_json(path, user)
 
 
-def run(data, root, profiles, ai, fetch, token=None, now=None, mock=False):
+def run(data, root, profiles, ai, fetch, token=None, now=None, mock=False, shots_for=None):
     now = now or datetime.now(timezone.utc)
     date = now.strftime("%Y-%m-%d")
     index, active = sync(data, root, profiles, now, full=mock)
     factors = ensure_factors(data, ai, date)
     judged = 0
     if ai is not None and factors:
-        judged = judge(data, ai, fetch, token, factors["factors"], index, active, date, now, mock)
+        judged = judge(data, ai, fetch, token, factors["factors"], index, active, date, now, mock, shots_for)
     print(f"{date}: {len(index)} members, {len(active)} active, {judged} judged this run")
     return date

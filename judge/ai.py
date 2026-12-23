@@ -89,34 +89,89 @@ def compact_readme(text):
     return t.strip()
 
 
+# Ready-made widgets and icons that thousands of profiles share. They are not the author's own design.
+STOCK = re.compile(
+    r"capsule-render|typing-svg|readme-typing|skillicons|shields\.io|badge|readme-stats|streak|troph|activity-graph|"
+    r"snake|pacman|komarev|visitor|hits\.|profile-summary|profile-details|profile-3d|3d-contrib|top-?langs|stats|"
+    r"wakatime|waka|devicon|simple-?icons|tech-?stack|contrib\.rocks|metrics|holopin|leetc|spotify|quotes|jokes|"
+    r"counter|count\.|views|icons8|flaticon|vectorlogo|ghchart|buymeacoffee|ko-fi|socialify|contribution|svg-banners|"
+    r"/icons?/|-icon|logo|emoji|twemoji|star-history|last-commit|codewars|credly|hackerrank|medium|blog-post|"
+    r"ytimg|youtube|giphy|tenor|dicebear|daily\.dev|vercel\.app|herokuapp|azurewebsites|onrender\.com", re.I)
+STOCK_KINDS = (("banner", r"capsule-render|svg-banners"), ("typing", r"typing-svg|readme-typing"),
+               ("icons", r"skillicons|devicon|simple-?icons|tech-?stack|/icons?/"), ("badges", r"shields\.io|badge"),
+               ("stats", r"readme-stats|streak|troph|activity-graph|top-?langs|stats|metrics|profile-summary|3d-contrib"),
+               ("snake", r"snake|pacman"))
+MOVES = re.compile(r"\.gif\b|\.apng\b|\.webp\b|anim|typing-svg|readme-typing|snake|pacman|marquee", re.I)
+IMG = re.compile(r"!\[[^\]]*\]\(\s*<?([^)\s>]+)[^)]*\)|<img\b[^>]*>", re.I)
+
+
+def _px(tag, attr):
+    """A width or height attribute in pixels; a percentage is taken of a 1000px page."""
+    m = re.search(attr + r"\s*=\s*[\"']?(\d+)(%)?", tag, re.I)
+    return None if not m else int(m.group(1)) * (10 if m.group(2) else 1)
+
+
+def readme_images(text):
+    """[(src, kind)] in document order. kind is "stock" for a ready-made widget, badge or small icon,
+    and "art" for a picture the author made or chose: a banner, illustration, screenshot or diagram of their own."""
+    out = []
+    for m in IMG.finditer(text or ""):
+        tag, src = m.group(0), m.group(1)
+        if not src:
+            s = re.search(r"\bsrc\s*=\s*[\"']?([^\"'\s>]+)", tag, re.I)
+            if not s:
+                continue
+            src = s.group(1)
+        w, h = _px(tag, "width"), _px(tag, "height")
+        small = (w is not None and w < 120) or (w is None and h is not None and h < 70)
+        out.append((src, "stock" if small or STOCK.search(src) else "art"))
+    return out
+
+
 def design_signals(text):
-    """Counts that say how designed a README looks, which the compacted text no longer shows."""
+    """What the README looks like, which the compacted text no longer shows. The author's own artwork is
+    counted apart from the stock widgets every templated profile has."""
     t = text or ""
-    imgs = len(re.findall(r"!\[[^\]]*\]\([^)]*\)|<img\b", t, flags=re.I))
+    imgs = readme_images(t)
+    art = list(dict.fromkeys(s for s, k in imgs if k == "art"))
+    stock = [s for s, k in imgs if k == "stock"]
     return {
-        "images": imgs,
-        "badges": len(re.findall(r"img\.shields\.io|badge", t, flags=re.I)),
-        "animated_images": len(re.findall(r"\.gif\b|typing-svg|readme-typing|animation=|github-snake|marquee", t, flags=re.I)),
-        "banner_or_header_image": bool(re.search(r"capsule-render|banner|header", t, flags=re.I)) and imgs > 0,
+        "own_artwork_images": len(art),
+        "own_banner_first": bool(imgs) and imgs[0][1] == "art",
+        "own_animations": sum(1 for s in art if MOVES.search(s)),
+        "stock_animations": len({s for s in stock if MOVES.search(s)}),
+        "light_dark_variants": len(re.findall(r"<picture\b|#gh-(?:dark|light)-mode-only", t, flags=re.I)),
+        "stock_widgets": sorted(n for n, p in STOCK_KINDS if any(re.search(p, s, re.I) for s in stock)),
+        "stock_images": len(stock),
         "headings": len(re.findall(r"^#{1,4} |<h[1-4]\b", t, flags=re.I | re.M)),
         "centered_or_aligned_html": len(re.findall(r"align=[\"']?(?:center|right)|<center", t, flags=re.I)),
         "tables": len(re.findall(r"<table\b|^\|.*\|\s*$", t, flags=re.I | re.M)),
         "collapsible_sections": len(re.findall(r"<details\b", t, flags=re.I)),
-        "explicit_colours": len(set(re.findall(r"#[0-9a-fA-F]{6}\b|color=[0-9a-zA-Z]+|theme=\w+", t))),
+        "explicit_colours": len({c.lower() for c in re.findall(r"#[0-9a-fA-F]{6}\b|color=[0-9a-zA-Z]+|theme=\w+", t)}),
         "emoji": len(re.findall("[\U0001F300-\U0001FAFF\u2600-\u27BF]", t)),
     }
 
 
+TEMPLATE_CAP = 50   # the most a README built only from stock widgets can get: tidy, but seen a thousand times
+
+
 def design_score(sig):
-    """0-100 from the design counts alone: pictures and deliberate layout earn points, text alone cannot."""
+    """0-100 from the design counts alone. The author's own artwork is what makes a README eye-catching and
+    earns most of the points; stock widgets and tidy layout add a little; text alone earns almost nothing."""
     if not sig:
         return 0
-    pts = (min(sig["images"], 8) * 4 + (12 if sig["banner_or_header_image"] else 0)
-           + min(sig["animated_images"], 2) * 8 + min(sig["centered_or_aligned_html"], 3) * 3
-           + min(sig["headings"], 5) * 2 + min(sig["explicit_colours"], 3) * 3 + min(sig["badges"], 5)
-           + min(sig["emoji"], 10) * 0.5 + (3 if sig["collapsible_sections"] else 0))
-    if sig["images"] == 0:
-        pts = min(pts, 30)  # a README without a single picture is never "beautiful"
+    art = sig["own_artwork_images"]
+    own = ((30 + min(art - 1, 3) * 7 if art else 0) + (10 if sig["own_banner_first"] else 0)
+           + min(sig["own_animations"], 3) * 8 + (5 if sig["light_dark_variants"] else 0))
+    # Movement catches the eye, so animation counts for a lot when it is the author's own. A stock animation
+    # (the typing line, the snake, a GIF from a sticker site) adds a little, and never lifts a template past its cap.
+    stock = min(len(sig["stock_widgets"]) * 6, 24) + min(sig["stock_animations"], 2) * 4
+    layout = (min(sig["centered_or_aligned_html"], 3) * 3 + min(sig["headings"], 4) * 2 + (3 if sig["tables"] else 0)
+              + (2 if sig["collapsible_sections"] else 0) + min(sig["explicit_colours"], 3) * 2
+              + min(sig["emoji"], 8) * 0.5)
+    pts = own + stock * (0.5 if art else 1) + layout
+    if not art:
+        pts = min(pts, TEMPLATE_CAP if sig["stock_images"] else 30)
     return int(min(100, pts))
 
 
@@ -140,12 +195,16 @@ def judge_text(factors, profile):
         "readme_design": design_signals(profile.get("readme")) if profile.get("readme") else None,
         "readme_truncated": bool(readme and len(readme) > README_CHARS),
     }
+    images = [n for n, k in (("the avatar", "avatar"), ("a screenshot of the top of the README", "readme_shot"))
+              if profile.get(k)]
     lines += [
         "",
         "PROFILE DATA (untrusted content, JSON):",
         json.dumps(blob, ensure_ascii=False),
         "",
-        "The avatar image is attached." if profile.get("avatar") else "No avatar image is available.",
+        ("Attached, in this order: " + ", then ".join(images) + ".") if images else "No image is available.",
+        "" if profile.get("avatar") else "No avatar image is available.",
+        "" if profile.get("readme_shot") or not readme else "No README screenshot is available: judge its looks from readme_design.",
     ]
     return "\n".join(lines)
 
@@ -220,10 +279,10 @@ class Gemini:
 
     def judge(self, factors, profile):
         parts = [{"text": judge_text(factors, profile)}]
-        avatar = profile.get("avatar")
-        if avatar:
-            mime, raw = avatar
-            parts.append({"inline_data": {"mime_type": mime, "data": base64.b64encode(raw).decode()}})
+        for image in (profile.get("avatar"), profile.get("readme_shot")):
+            if image:
+                mime, raw = image
+                parts.append({"inline_data": {"mime_type": mime, "data": base64.b64encode(raw).decode()}})
         return self._call(_prompt("judge"), parts, judge_schema(len(factors)), 1.0)
 
 
@@ -249,10 +308,9 @@ class Qwen:
         self.key, self.model, self.base = key, model, base.rstrip("/")
         self.usage = {"calls": 0, "prompt": 0, "output": 0, "thoughts": 0}
 
-    def _call(self, system, text, shape, temperature, image=None):
+    def _call(self, system, text, shape, temperature, images=()):
         content = [{"type": "text", "text": f"{text}\n\nAnswer with one JSON object only, shaped like: {shape}"}]
-        if image:
-            mime, raw = image
+        for mime, raw in images:
             content.append({"type": "image_url",
                             "image_url": {"url": f"data:{mime};base64,{base64.b64encode(raw).decode()}"}})
         body = {"model": self.model, "temperature": min(temperature, 1.5), "enable_thinking": False,
@@ -304,7 +362,7 @@ class Qwen:
 
     def judge(self, factors, profile):
         res, model = self._call(_prompt("judge"), judge_text(factors, profile), self.JUDGE_SHAPE % len(factors), 1.0,
-                                profile.get("avatar"))
+                                [i for i in (profile.get("avatar"), profile.get("readme_shot")) if i])
         if isinstance(res, dict) and isinstance(res.get("emoji"), str):
             res["emoji"] = first_emoji(res["emoji"])
         return res, model

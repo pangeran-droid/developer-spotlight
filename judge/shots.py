@@ -3,6 +3,7 @@ on the front page. Uses the Chrome that GitHub's Ubuntu runners already have.
 Skipped quietly when Playwright is not installed.
 """
 import os
+import time
 from pathlib import Path
 
 from .pipeline import read_json, write_json
@@ -26,9 +27,38 @@ def has_shot(index, login, sha, full):
     return kind == "k" or (not full and kind == "l")
 
 
-def capture(data, targets, limit=30):
+JUDGE_SHOTS_PER_RUN = int(os.environ.get("JUDGE_SHOTS_PER_RUN") or 150)   # new screenshots taken for the judge in one run
+JUDGE_SHOT_SECONDS = int(os.environ.get("JUDGE_SHOT_SECONDS") or 900)      # ...and the time they may take in total
+
+
+class ForJudge:
+    """Gives the judge a picture of each README: the thumbnail of its top. Takes the ones that are missing,
+    within a count and time budget for the run; a profile left without one is judged from the counts alone."""
+
+    def __init__(self, data, take=None):
+        self.data, self.left, self.until = Path(data), JUDGE_SHOTS_PER_RUN, time.monotonic() + JUDGE_SHOT_SECONDS
+        self.take = take or capture
+
+    def __call__(self, profiles):
+        """profiles: {login: profile}. Returns {login: jpeg bytes} for every README whose current version has a shot."""
+        want = {l: (p["readme_sha"], False) for l, p in profiles.items() if p.get("readme_sha")}
+        index = read_json(self.data / "shots" / "index.json", {})
+        missing = {l: v for l, v in want.items() if not index.get(l, "").startswith(v[0])}
+        if missing and self.left > 0 and time.monotonic() < self.until:
+            self.left -= self.take(self.data, missing, limit=self.left, until=self.until) or 0
+            index = read_json(self.data / "shots" / "index.json", {})
+        out = {}
+        for l, (sha, _) in want.items():
+            path = shot_path(self.data, l)
+            if index.get(l, "").startswith(sha) and path.exists():
+                out[l] = path.read_bytes()
+        return out
+
+
+def capture(data, targets, limit=30, until=None):
     """targets: ordered {login: (readme_sha, want_tall_shot)}. Takes what is missing, in order,
-    and re-shoots only when the README changed. A tall shot also gives the thumbnail."""
+    and re-shoots only when the README changed. A tall shot also gives the thumbnail.
+    `until` is a time.monotonic() deadline: no new page is opened after it."""
     data = Path(data)
     index = read_json(data / "shots" / "index.json", {})
     todo = [(l, s, f) for l, (s, f) in targets.items() if s and not has_shot(index, l, s, f)][:limit]
@@ -44,6 +74,8 @@ def capture(data, targets, limit=30):
         browser = pw.chromium.launch(channel=os.environ.get("BROWSER_CHANNEL") or "chrome")
         ctx = browser.new_context(viewport={"width": VIEWPORT, "height": 1600}, color_scheme="dark")
         for login, sha, full_wanted in todo:
+            if until is not None and time.monotonic() > until:
+                break
             page = ctx.new_page()
             try:
                 page.goto(f"https://github.com/{login}", wait_until="domcontentloaded", timeout=30000)
