@@ -65,7 +65,8 @@ def main():
         targets = {}  # in priority order: newest joins and the top cards get a tall shot, the rest a thumbnail
         for l in render.recent_joins(index, 5, exclude=set(ranked[:render.SHOWN])) + ranked[:render.SHOWN]:
             targets.setdefault(l, True)
-        for l, _rec in render.beauty_order(days.get(date, []), index, pipeline.admin_beauty(), last):  # tall shots
+        for l, _rec in render.beauty_order(days.get(date, []), index, pipeline.admin_beauty(), last,
+                                            picks=pipeline.beauty_picks()):  # tall shots and live views
             targets.setdefault(l, True)
         for l in ranked[render.SHOWN:]:
             targets.setdefault(l, False)

@@ -1,10 +1,12 @@
 {
   "about": [
-    "Maintainers only. The /beauty/ page is ordered by each README's beauty score.",
-    "To step in, add a GitHub username under scores.",
-    "A number 0-100 becomes that README's beauty score: it sorts with the rest and replaces the judged score from the next round on.",
-    "A place such as \"#3\" puts that README in third place on the page and leaves its score alone.",
-    "Example: {\"octocat\": 96, \"hubot\": \"#3\"}"
+    "Maintainers only. This file decides what the /beauty/ page shows.",
+    "picks: the curated list, GitHub usernames in the order they appear. When it is not empty the page shows exactly this list.",
+    "The easy way to edit picks: open the beauty page with ?curate at the end of the address, reorder there, then paste the result here.",
+    "With picks empty the page is ordered by beauty score, and scores can step in:",
+    "a number 0-100 becomes that README's beauty score (it also replaces the judged score from the next round on),",
+    "a place such as \"#3\" puts that README third and leaves its score alone. Example: {\"octocat\": 96, \"hubot\": \"#3\"}"
   ],
+  "picks": [],
   "scores": {}
 }

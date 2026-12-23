@@ -206,6 +206,20 @@ def admin_beauty(path=None):
     return out
 
 
+def beauty_picks(path=None):
+    """The maintainers' curated list for the beauty page: "picks" in beauty.json, logins in lower case, in order.
+    When it is not empty the page shows exactly these READMEs in this order."""
+    from . import ROOT
+    raw = read_json(Path(path) if path else ROOT / "beauty.json", {})
+    raw = raw.get("picks") if isinstance(raw, dict) else None
+    out = []
+    for name in raw if isinstance(raw, list) else []:
+        login = str(name).strip().lstrip("@").lower()
+        if LOGIN_RE.match(login) and login not in out:
+            out.append(login)
+    return out
+
+
 def apply_admin_beauty(rec, admin):
     """A beauty score the maintainers set replaces the judged one, so it also counts in the overall score."""
     fixed = admin.get(str(rec.get("login", "")).lower())

@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import growth, live
 from . import ACTIVE_DAYS, MAX_README_DEVS, REPO, REPO_URL, SITE
-from .pipeline import BEAUTY, admin_beauty, apply_readme_rule, read_day, read_json
+from .pipeline import BEAUTY, admin_beauty, apply_readme_rule, beauty_picks, read_day, read_json
 
 DESCRIPTION = ("Free, open-source gallery and daily leaderboard of GitHub profile READMEs. An AI judges every profile on new "
                "categories each day, with README screenshots, badges and examples. Add yours with one pull request.")
@@ -90,53 +90,138 @@ def top_beauty(records, n=BEAUTY_SHOWN):
     return sorted(out, key=lambda x: (-x[1]["s"], -x[0]["overall"], x[0]["login"]))[:n]
 
 
-def beauty_order(recs, index, admin=None, last=None, n=BEAUTY_SHOWN):
-    """[(login, verdict record)] for the beauty page, best first. The day's beauty scores give the order.
-    The maintainers can step in through beauty.json (`admin`, see pipeline.admin_beauty): a number is that
-    README's score and sorts with the rest, "#3" puts it in third place. Either also adds a member who was not
-    judged today, using their latest verdict (`last` is {login: (record, date)})."""
+def beauty_order(recs, index, admin=None, last=None, n=BEAUTY_SHOWN, picks=()):
+    """[(login, verdict record)] for the beauty page, best first.
+    With a curated list (`picks`, see pipeline.beauty_picks) the page is exactly that list, in that order.
+    Without one the day's beauty scores give the order, and `admin` (pipeline.admin_beauty) can step in:
+    a number is that README's score and sorts with the rest, "#3" puts it in third place.
+    A member who was not judged today is shown with their latest verdict (`last` is {login: (record, date)})."""
     admin, last = admin or {}, last or {}
     known = {l.lower(): l for l in index}
-    rows = [(sc["s"], 1, r["login"], r) for r, sc in top_beauty(recs, None) if r["login"].lower() not in admin]
     today = {r["login"]: r for r in recs}
+    rec_of = lambda login: today.get(login) or (last.get(login) or ({"login": login},))[0]
+    curated = [known[p] for p in picks if p in known]
+    if curated:
+        return [(login, rec_of(login)) for login in curated]
+    rows = [(sc["s"], 1, r["login"], r) for r, sc in top_beauty(recs, None) if r["login"].lower() not in admin]
     placed = []
     for key, value in admin.items():
         login = known.get(key)
         if not login:
             continue
-        rec = today.get(login) or (last.get(login) or ({"login": login},))[0]
         if isinstance(value, int):
-            rows.append((value, 0, login, rec))   # on a tie the maintainers' choice goes first
+            rows.append((value, 0, login, rec_of(login)))   # on a tie the maintainers' choice goes first
         else:
-            placed.append((int(value[1:]), login, rec))
+            placed.append((int(value[1:]), login, rec_of(login)))
     out = [(login, rec) for _s, _k, login, rec in sorted(rows, key=lambda x: (-x[0], x[1], x[2]))]
     for place, login, rec in sorted(placed, key=lambda x: x[0]):
         out.insert(min(place - 1, len(out)), (login, rec))
     return out[:n]
 
 
-def beauty_body(date, chosen, shots):
-    """The README Beauty page: big screenshots in the order of beauty_order(). No scores are shown."""
+def beauty_body(date, chosen, shots, live=(), curated=False):
+    """The README Beauty page, in the order of beauty_order(), without scores. Each README is shown as it looks
+    on GitHub: the live HTML view when there is one (`live`: logins that have it), else its screenshot."""
     head = (f'<h1 style="font-size:40px;margin:40px 0 4px">{esc(BEAUTY["emoji"])} Most beautiful READMEs</h1>'
-            '<p class="sub">The best-looking profile READMEs' + (f' of {esc(date)}' if date else '') + ', best first. '
-            'Original artwork, a custom banner, a clear colour theme and animation are what catch the eye. '
-            'Click a screenshot to open the profile.</p>')
+            '<p class="sub">' + ('Hand-picked profile READMEs' if curated else
+                                 'The best-looking profile READMEs' + (f' of {esc(date)}' if date else '') + ', best first')
+            + '. Original artwork, a custom banner, a clear colour theme and animation are what catch the eye. '
+            'Each one is shown as it looks on GitHub: scroll inside a README to see all of it.</p>')
     cards = []
     for login, r in chosen:
         l = esc(login)
         shot = shot_full_url(shots, login)
-        pic = (f'<img src="{esc(shot)}" alt="README of {l}" loading="lazy">' if shot
-               else '<div class="noshot">Screenshot on its way</div>')
+        if login in live:
+            pic = (f'<iframe class="bview" src="../readme/{l[:2]}/{l}.html" sandbox="allow-popups allow-popups-to-escape-sandbox" '
+                   f'loading="lazy" title="README of {l}"></iframe>')
+        elif shot:
+            pic = f'<div class="bview shotview"><img src="{esc(shot)}" alt="README of {l}" loading="lazy"></div>'
+        else:
+            pic = '<div class="bview noshot">The README view is on its way</div>'
         title = f'{esc(r.get("emoji", ""))} {esc(r.get("title", ""))}'.strip()
         cards.append(
-            f'<a class="bcard" href="../u/?u={l}"><div class="frame"><u></u><u></u><u></u><em>github.com/{l}</em></div>'
-            f'<div class="bpic">{pic}</div><div class="pbody"><div class="who">'
+            f'<div class="bcard" id="b-{l}"><div class="frame"><u></u><u></u><u></u><em>github.com/{l}</em>'
+            f'<a href="https://github.com/{l}" target="_blank" rel="noopener">Open on GitHub →</a></div>{pic}'
+            f'<a class="pbody" href="../u/?u={l}"><div class="who">'
             f'<img src="{avatar(l, 80)}" width="40" height="40" alt="" loading="lazy">'
             f'<div><b>@{l}</b><small>{title}</small></div></div>'
-            + (f'<p>{esc(r["verdict"])}</p>' if r.get("verdict") else "") + '</div></a>')
+            + (f'<p>{esc(r["verdict"])}</p>' if r.get("verdict") else "") + '</a></div>')
+    tool = ('<div id="curate" class="curate" hidden></div>'
+            '<p class="micro" style="text-align:center;margin-top:26px"><a href="?curate">Maintainers: curate this list</a></p>')
     if not cards:
-        return head + '<p class="sub">Nothing to show yet.</p>'
-    return head + '<div class="bcards">' + "".join(cards) + "</div>"
+        return head + '<p class="sub">Nothing to show yet.</p>' + tool
+    return head + '<div class="bcards">' + "".join(cards) + "</div>" + tool
+
+
+def beauty_script(chosen, curated):
+    """The list editor for maintainers (beauty page with ?curate). It only builds the new beauty.json and opens
+    GitHub's editor for it: saving needs write access to the repository, the page itself can change nothing."""
+    state = {"list": [l for l, _r in chosen], "curated": bool(curated), "repo": REPO,
+             "edit": f"{REPO_URL}/edit/main/beauty.json", "raw": f"https://raw.githubusercontent.com/{REPO}/main/beauty.json"}
+    return BEAUTY_JS.replace("__STATE__", json.dumps(state).replace("</", "<\\/"))
+
+
+BEAUTY_JS = """<script>
+(()=>{
+const S=__STATE__;
+if(!new URLSearchParams(location.search).has('curate'))return;
+const box=document.getElementById('curate');box.hidden=false;
+const el=(t,txt,cls)=>{const e=document.createElement(t);if(txt!=null)e.textContent=txt;if(cls)e.className=cls;return e};
+let list=S.list.slice(),file={about:[],scores:{}},members=[],drag=null;
+const h=el('h2','Curate the beauty page');
+const p=el('p','Add, remove and reorder. The page will show exactly this list, top to bottom. Nothing is saved until you commit beauty.json on GitHub.','sub');
+const add=el('div',null,'crow');
+const inp=el('input');inp.placeholder='GitHub username of a member…';inp.setAttribute('list','cmembers');inp.autocomplete='off';
+const dl=el('datalist');dl.id='cmembers';
+const pos=el('input');pos.type='number';pos.min=1;pos.placeholder='place';pos.title='Place in the list (empty = top)';pos.className='cpos';
+const addb=el('button','Add','btn');
+add.append(inp,dl,pos,addb);
+const ol=el('ol',null,'clist');
+const out=el('textarea');out.readOnly=true;out.rows=8;out.className='cjson';
+const acts=el('div',null,'crow');
+const save=el('button','Copy and open beauty.json on GitHub','btn');
+const auto=el('button','Back to automatic order','btn ghost');
+const msg=el('span',null,'cmsg');
+acts.append(save,auto,msg);
+const how=el('p','On GitHub: select everything in the editor, paste, then "Commit changes". The page updates a few minutes later.','micro');
+box.append(h,p,add,ol,acts,how,out);
+const json=()=>JSON.stringify({about:file.about,picks:list,scores:file.scores},null,2)+'\\n';
+function draw(){
+  ol.textContent='';
+  list.forEach((l,i)=>{
+    const li=el('li');li.draggable=true;
+    const n=el('span',String(i+1),'cn');const a=el('a','@'+l);a.href='#b-'+l;
+    const up=el('button','↑');const dn=el('button','↓');const rm=el('button','✕');
+    up.title='Move up';dn.title='Move down';rm.title='Remove';up.disabled=i===0;dn.disabled=i===list.length-1;
+    up.onclick=()=>move(i,i-1);dn.onclick=()=>move(i,i+1);rm.onclick=()=>{list.splice(i,1);draw()};
+    li.ondragstart=()=>{drag=i;li.classList.add('drag')};li.ondragend=()=>{drag=null;li.classList.remove('drag')};
+    li.ondragover=e=>e.preventDefault();li.ondrop=e=>{e.preventDefault();if(drag!==null&&drag!==i)move(drag,i)};
+    li.append(n,a,up,dn,rm);ol.append(li)});
+  if(!list.length)ol.append(el('li','Empty list: the page falls back to the automatic order by beauty score.','cempty'));
+  out.value=json()}
+function move(from,to){if(to<0||to>=list.length)return;list.splice(to,0,list.splice(from,1)[0]);draw()}
+function addOne(){
+  const want=inp.value.trim().replace(/^@/,'').toLowerCase();if(!want)return;
+  const hit=members.find(m=>m.toLowerCase()===want);
+  if(members.length&&!hit){msg.textContent='@'+want+' is not a member yet.';return}
+  const login=hit||want;
+  if(list.includes(login)){msg.textContent='@'+login+' is already in the list.';return}
+  const at=Math.max(1,Math.min(parseInt(pos.value)||1,list.length+1));
+  list.splice(at-1,0,login);inp.value='';pos.value='';msg.textContent='Added @'+login+' at place '+at+'.';draw()}
+addb.onclick=addOne;inp.onkeydown=e=>{if(e.key==='Enter')addOne()};
+auto.onclick=()=>{list=[];msg.textContent='List emptied. Commit it to go back to the automatic order.';draw()};
+save.onclick=async()=>{
+  try{await navigator.clipboard.writeText(json());msg.textContent='Copied. Paste it over the whole file on GitHub.'}
+  catch(e){out.focus();out.select();msg.textContent='Copy the text below by hand, then paste it on GitHub.'}
+  window.open(S.edit,'_blank','noopener')};
+fetch(S.raw,{cache:'no-store'}).then(r=>r.ok?r.json():null).then(j=>{
+  if(j&&typeof j==='object'){if(Array.isArray(j.about))file.about=j.about;if(j.scores&&typeof j.scores==='object')file.scores=j.scores}
+  draw()}).catch(()=>draw());
+fetch('../api/members.json').then(r=>r.json()).then(ms=>{members=ms.map(m=>m[0]);
+  for(const m of members){const o=el('option');o.value=m;dl.append(o)}}).catch(()=>{});
+draw();box.scrollIntoView();
+})();
+</script>"""
 
 
 def winners(records, fac):
@@ -634,13 +719,20 @@ a.card:hover{background:var(--panel2);text-decoration:none}
 .pbody{padding:12px 14px 14px}.who{display:flex;gap:10px;align-items:center}.who img{border-radius:50%}.who div{flex:1;min-width:0}.who b{display:block;line-height:1.3;font-weight:600;font-size:14px}.who small{color:var(--dim);font-size:12.5px}
 .who .sc{font-weight:600;font-variant-numeric:tabular-nums}
 .pbody p{margin:8px 0 0;color:#3d3a33;font-size:13px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-.bcards{display:grid;grid-template-columns:repeat(2,1fr);gap:18px;margin-top:18px}
-@media(max-width:820px){.bcards{grid-template-columns:1fr}}
-.bcard{box-shadow:var(--sh);transition:transform .15s,border-color .15s;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);overflow:hidden;color:var(--text)}
-.bcard:hover{border-color:#a8451b;transform:translateY(-2px);text-decoration:none}
-.bpic{height:620px;overflow:hidden;background:#0d1117;border-bottom:1px solid var(--line)}.bpic img{width:100%;display:block}
-.bcard .who .sc{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}.bcard p{color:#3d3a33;font-size:14px;margin:10px 0 0}
-@media(max-width:600px){.bpic{height:420px}}
+.bcards{display:grid;grid-template-columns:1fr;gap:26px;margin:18px auto 0;max-width:940px}
+.bcard{box-shadow:var(--sh);display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);overflow:hidden;color:var(--text);scroll-margin-top:70px}
+.bcard .frame a{margin-left:auto;font-size:11.5px;white-space:nowrap}
+.bview{display:block;width:100%;height:760px;border:0;border-bottom:1px solid var(--line);background:#0d1117}
+.bview.shotview{overflow-y:auto}.bview.shotview img{width:100%;display:block}
+.bcard .pbody{display:block;color:var(--text)}.bcard .pbody:hover{background:var(--panel2);text-decoration:none}.bcard p{color:#3d3a33;font-size:14px;margin:10px 0 0}
+@media(max-width:600px){.bview{height:70vh}}
+.curate{max-width:940px;margin:34px auto 0;padding:18px 20px;border:1px dashed #a8451b;background:var(--panel)}.curate h2{margin-top:0}
+.crow{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}.crow input{flex:1;min-width:180px;padding:9px 11px;border:1px solid var(--line);background:var(--bg);font:inherit}
+.crow .cpos{flex:none;width:86px;min-width:0}.crow button{cursor:pointer;border:0;font:inherit}.cmsg{color:var(--dim);font-size:13px}
+.clist{list-style:none;margin:12px 0;padding:0}.clist li{display:flex;gap:8px;align-items:center;padding:7px 9px;border:1px solid var(--line);margin-bottom:-1px;background:var(--bg);cursor:grab}
+.clist li.drag{opacity:.4}.clist .cn{width:26px;color:var(--dim);font-variant-numeric:tabular-nums}.clist a{flex:1;font-weight:600}
+.clist button{border:1px solid var(--line);background:var(--panel);cursor:pointer;width:30px;height:28px;font:inherit}.clist button:disabled{opacity:.3;cursor:default}
+.clist .cempty{color:var(--dim);cursor:default}.cjson{width:100%;box-sizing:border-box;margin-top:10px;font:12px/1.5 var(--mono);padding:10px;border:1px solid var(--line);background:var(--bg)}
 .pcard.cta{justify-content:center;align-items:center;text-align:center;padding:24px;border-style:dashed;border-color:#a8451b;background:var(--panel)}
 .pcard.cta .plus{width:44px;height:44px;border-radius:50%;border:1px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:300;margin-bottom:10px;color:var(--a)}
 .pcard.cta b{font-size:14.5px;font-weight:600}.pcard.cta p{color:var(--dim);font-size:13px;margin:6px 0 0}
@@ -993,7 +1085,12 @@ def site(data, out, today):
     (out / "join" / "index.html").write_text(page("Get judged · Developer Spotlight", growth.join_body(sample), "../",
                                                   growth.JOIN_JS.replace("__JOIN__", growth.JOIN_BASE)), encoding="utf-8")
     (out / "hall" / "index.html").write_text(page("Hall of Fame · Developer Spotlight", growth.hall_body(days, factors, ranks, winners, esc), "../"), encoding="utf-8")
-    (out / "beauty" / "index.html").write_text(page("Most beautiful READMEs · Developer Spotlight", beauty_body(latest, beauty_order(recs, index, admin_beauty(), last_v), shots), "../"), encoding="utf-8")
+    picks = beauty_picks()
+    chosen = beauty_order(recs, index, admin_beauty(), last_v, picks=picks)
+    has_live = {l for l in liveidx if (data / "render" / l[:2] / f"{l}.html").exists()}
+    (out / "beauty" / "index.html").write_text(
+        page("Most beautiful READMEs · Developer Spotlight", beauty_body(latest, chosen, shots, has_live, bool(picks)), "../",
+             beauty_script(chosen, bool(picks))), encoding="utf-8")
     og = Path(__file__).resolve().parent.parent / "assets" / "social-preview.png"
     if og.exists():
         shutil.copyfile(og, out / "og.png")

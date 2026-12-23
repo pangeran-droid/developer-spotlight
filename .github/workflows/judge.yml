@@ -15,6 +15,10 @@ name: judge
 on:
   schedule:
     - cron: '*/5 * * * *'
+  # A maintainer changed the curated beauty list: rebuild and deploy now instead of waiting for new results.
+  push:
+    branches: [main]
+    paths: ['beauty.json']
   workflow_dispatch:
     inputs:
       deploy:
@@ -218,12 +222,12 @@ jobs:
           echo "changed=true" >> "$GITHUB_OUTPUT"
 
       # The site only changes when results do.
-      - if: steps.results.outputs.changed == 'true' || github.event.inputs.deploy == 'true'
+      - if: steps.results.outputs.changed == 'true' || github.event.inputs.deploy == 'true' || github.event_name == 'push'
         uses: actions/upload-pages-artifact@v3
         with:
           path: _site
 
-      - if: steps.results.outputs.changed == 'true' || github.event.inputs.deploy == 'true'
+      - if: steps.results.outputs.changed == 'true' || github.event.inputs.deploy == 'true' || github.event_name == 'push'
         id: deploy
         uses: actions/deploy-pages@v4
 

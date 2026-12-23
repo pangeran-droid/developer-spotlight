@@ -354,9 +354,10 @@ class BeautyScore(unittest.TestCase):
         index = {"low": {}, "high": {}, "mid": {}, "old": {}}
         order = render.beauty_order(recs, index)
         self.assertEqual([l for l, _ in order], ["high", "low"])
-        body = render.beauty_body("2026-12-21", order, {"high": "abc:k"})
+        body = render.beauty_body("2026-12-21", order, {"high": "abc:k"}, live={"low"})
         self.assertLess(body.index("@high"), body.index("@low"))
-        self.assertIn("high-full.jpg", body)
+        self.assertIn("high-full.jpg", body)                               # no live view: the screenshot
+        self.assertIn('<iframe class="bview" src="../readme/lo/low.html" sandbox=', body)   # live view: the real HTML
         self.assertNotIn("<t>", body)
         self.assertNotIn('class="sc"', body)   # the page shows no scores
 
@@ -464,6 +465,25 @@ class BeautyScore(unittest.TestCase):
                  "bob": {"j": "2026-12-22T16:00:00Z", "d": "2026-12-23"},
                  "cat": {"j": "2026-12-22T16:00:00Z"}, "old": {}}
         self.assertEqual(render.members_recent_first(index), ["amy", "bob", "cat", "zed", "old"])
+
+    def test_a_curated_list_is_shown_exactly_as_given(self):
+        mk = lambda login, s: {"login": login, "overall": 50, "readme_sha": "abc", "emoji": "x", "title": "t", "verdict": "v",
+                               "scores": [{"f": pipeline.BEAUTY["name"], "e": "x", "s": s, "r": "r"}]}
+        recs = [mk("a", 90), mk("b", 80), mk("c", 70)]
+        index = {l: {} for l in ("a", "b", "c", "Old")}
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "beauty.json"
+            path.write_text('{"picks": ["@C", "old", "ghost", "a", "c", "not a login!"], "scores": {"b": 100}}')
+            picks = pipeline.beauty_picks(path)
+            self.assertEqual(pipeline.beauty_picks(Path(d) / "missing.json"), [])
+        self.assertEqual(picks, ["c", "old", "ghost", "a"])
+        order = render.beauty_order(recs, index, {"b": 100}, {"Old": (mk("Old", 1), "2026-12-19")}, picks=picks)
+        self.assertEqual([l for l, _ in order], ["c", "Old", "a"])   # b is not picked, a score does not add it
+        self.assertEqual(order[1][1]["verdict"], "v")
+        self.assertIn("Hand-picked", render.beauty_body("2026-12-21", order, {}, curated=True))
+        script = render.beauty_script(order + [("x</script>", {})], True)
+        self.assertIn('"list": ["c", "Old", "a", "x<\\/script>"]', script)
+        self.assertEqual(script.count("</script>"), 1)
 
 
 if __name__ == "__main__":
